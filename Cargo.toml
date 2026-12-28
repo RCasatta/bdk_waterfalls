@@ -1,0 +1,36 @@
+[package]
+name = "bdk_waterfalls"
+version = "0.1.0"
+edition = "2021"
+authors = ["Riccardo Casatta <riccardo@casatta.it>"]
+description = "Fetch data from a waterfalls server in the form that BDK accepts"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/RCasatta/bdk_waterfalls"
+documentation = "https://docs.rs/bdk_waterfalls"
+keywords = ["bitcoin", "wallet", "bdk", "waterfalls"]
+readme = "README.md"
+rust-version = "1.88.0"
+
+[dependencies]
+# bdk_core is the only BDK dependency, so that the crate works with every bdk_wallet built on it
+bdk_core = { version = "0.6.4", features = ["std"] }
+waterfalls-client = { version = "0.3.1", default-features = false, features = ["blocking"] }
+
+[dev-dependencies]
+anyhow = "1"
+# RPC to the node of the waterfalls test environment
+bitcoind = "0.36"
+# the version used by rgb-lib, and the next one
+bdk_wallet = { version = "3.2.1" }
+bdk_wallet_4 = { package = "bdk_wallet", version = "4.0.0-alpha.0" }
+env_logger = "0.11"
+log = "0.4"
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread"] }
+waterfalls = { version = "0.12.0", default-features = false, features = ["test_env"] }
+
+[features]
+default = ["blocking-https-rustls"]
+blocking-https = ["waterfalls-client/blocking-https"]
+blocking-https-rustls = ["waterfalls-client/blocking-https-rustls"]
+blocking-https-native = ["waterfalls-client/blocking-https-native"]

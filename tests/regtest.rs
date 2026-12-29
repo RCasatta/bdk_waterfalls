@@ -1,90 +1,19 @@
 //! Tests against a waterfalls server with a regtest node (`BITCOIND_EXEC`).
 
+mod common;
+
 use std::collections::BTreeSet;
 
-use bdk_wallet::bitcoin::{Address, Amount, Network, OutPoint, Txid};
+use bdk_wallet::bitcoin::{Amount, Network, OutPoint, Txid};
 use bdk_wallet::chain::{spk_client::SyncRequest, ChainPosition};
 use bdk_wallet::{KeychainKind, Wallet};
-use bdk_waterfalls::{waterfalls_client::Builder, BdkWaterfallsClient, Error};
+use bdk_waterfalls::Error;
 use bitcoind::bitcoincore_rpc::RpcApi;
-use tokio::runtime::Runtime;
-use waterfalls::{be, test_env, test_env::TestEnv};
+use common::Env;
+use waterfalls::be;
 
 const EXTERNAL: &str = "tr(tpubDDh1wUM29wsoJnHomNYrEwhGainWHUSzErfNrsZKiCjQWWUjFLwhtAqWvGUKc4oESXqcGKdbPDv7fBDsPHPYitNuGNrJ9BKrW1GPxUyiUUb/0/*)";
 const INTERNAL: &str = "tr(tpubDDh1wUM29wsoJnHomNYrEwhGainWHUSzErfNrsZKiCjQWWUjFLwhtAqWvGUKc4oESXqcGKdbPDv7fBDsPHPYitNuGNrJ9BKrW1GPxUyiUUb/1/*)";
-
-struct Env {
-    rt: Runtime,
-    env: TestEnv,
-    client: BdkWaterfallsClient,
-}
-
-impl Env {
-    fn new() -> Self {
-        Self::with_max_txs_seen(25)
-    }
-
-    fn with_max_txs_seen(max_txs_seen: usize) -> Self {
-        let _ = env_logger::try_init();
-        let exe = std::env::var("BITCOIND_EXEC").expect("BITCOIND_EXEC must be set");
-        let rt = Runtime::new().unwrap();
-        let env = rt.block_on(test_env::launch_with_max_txs_seen(
-            exe,
-            be::Family::Bitcoin,
-            max_txs_seen,
-        ));
-        let client = Self::client(&env);
-        Self { rt, env, client }
-    }
-
-    fn client(env: &TestEnv) -> BdkWaterfallsClient {
-        let client = Builder::new(env.base_url()).build_blocking();
-        BdkWaterfallsClient::new(client, Network::Regtest)
-    }
-
-    fn send(&self, address: &Address, sats: u64) -> Txid {
-        self.env
-            .send_to(&be::Address::Bitcoin(address.clone()), sats)
-            .bitcoin()
-    }
-
-    fn mine(&self, blocks: u32) {
-        self.rt.block_on(self.env.node_generate(blocks));
-    }
-
-    /// Wait for the server to see (or not) a transaction in the history of an address.
-    fn wait_seen(&self, txid: Txid, seen: bool) {
-        for _ in 0..100 {
-            let request = SyncRequest::<()>::builder().txids([txid]);
-            let update = self.client.sync(request, 1, false).unwrap().tx_update;
-            if update.txs.is_empty() != seen {
-                return;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(100));
-        }
-        panic!("{txid} seen is not {seen}");
-    }
-
-    fn full_scan(&self, wallet: &mut Wallet) {
-        let update = self
-            .client
-            .full_scan(wallet.start_full_scan(), 20, 4, true)
-            .unwrap();
-        wallet.apply_update(update).unwrap();
-    }
-
-    fn sync(&self, wallet: &mut Wallet) {
-        let update = self
-            .client
-            .sync(wallet.start_sync_with_revealed_spks(), 4, true)
-            .unwrap();
-        wallet.apply_update(update).unwrap();
-    }
-
-    fn shutdown(self) {
-        self.rt.block_on(self.env.shutdown());
-    }
-}
 
 fn wallet() -> Wallet {
     Wallet::create(EXTERNAL, INTERNAL)

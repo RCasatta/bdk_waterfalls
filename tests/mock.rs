@@ -533,6 +533,61 @@ fn pages_with_different_tips_are_read_again() {
     assert_eq!(update.txs.len(), 2);
 }
 
+/// A server that ignores the page would make the scan go on for all the possible pages.
+#[test]
+fn repeated_pages_are_an_error() {
+    let address = Address::from_script(&spks(1)[0], Network::Regtest).unwrap();
+    let page = |ids: &[u32]| {
+        let seen: Vec<_> = ids
+            .iter()
+            .map(|n| serde_json::json!({"txid": block(*n), "height": 0}))
+            .collect();
+        serde_json::json!({
+            "txs_seen": {"addresses": [seen]},
+            "has_more": [address.to_string()],
+            "page": 0,
+            "tip_meta": {"b": HASH_A, "t": 1, "h": 10},
+        })
+        .to_string()
+    };
+    // the same page again and again, two pages in turn, and empty pages: the first page is
+    // requested twice, alone and with the others
+    for (pages, expected) in [
+        (vec![page(&[1, 2])], 3),
+        (vec![page(&[1, 2]), page(&[3, 4])], 4),
+        (vec![page(&[])], 3),
+    ] {
+        let (client, count) = serve(move |_, n| (200, pages[n % pages.len()].clone()));
+        let request = SyncRequest::builder().spks(spks(1));
+        let result = client.sync(request, 1, false);
+        assert!(matches!(result, Err(Error::InvalidResponse(_))));
+        assert_eq!(count.load(Ordering::SeqCst), expected);
+    }
+}
+
+/// The pages overlap if a transaction enters or leaves the mempool meanwhile.
+#[test]
+fn overlapping_pages_are_accepted() {
+    let spk = spks(1).remove(0);
+    let txs: Vec<_> = (1..=3)
+        .map(|n| {
+            let spent = OutPoint::new(block(n).to_string().parse().unwrap(), 0);
+            tx(spent, std::slice::from_ref(&spk))
+        })
+        .collect();
+    let id = |i: usize| (txs[i].compute_txid(), 0);
+    let history = vec![id(0), id(1), id(1), id(2)];
+    let server = Server {
+        tip: 10,
+        histories: vec![(spk.clone(), history)],
+        txs: txs.clone(),
+        page_size: 2,
+    };
+    let (client, _) = server.serve();
+    let update = client.sync(SyncRequest::builder().spks([spk]), 1, false);
+    assert_eq!(update.unwrap().tx_update.txs.len(), 3);
+}
+
 /// The server is on another fork when the block in common is looked up.
 #[test]
 fn reorg_before_looking_up_the_agreement() {

@@ -586,6 +586,7 @@ impl BdkWaterfallsClient {
             let mut page = api::addresses(&self.inner, addresses, 0)?;
             let tip = page.tip;
             let mut txs = page.histories.remove(0);
+            let mut known: HashSet<Txid> = txs.iter().map(|t| t.txid).collect();
             let mut lossy = false;
             let mut number = 0u16;
             while !page.has_more.is_empty() {
@@ -597,7 +598,17 @@ impl BdkWaterfallsClient {
                 if page.tip != tip {
                     continue 'attempt;
                 }
-                txs.append(&mut page.histories.remove(0));
+                let mut entries = page.histories.remove(0);
+                // pages may overlap if the mempool changes, but one with nothing new and others to
+                // follow is of a server that would make this go on for all the possible pages
+                let known_before = known.len();
+                known.extend(entries.iter().map(|t| t.txid));
+                if known.len() == known_before && !page.has_more.is_empty() {
+                    return Err(Error::InvalidResponse(format!(
+                        "page {number} of the history of {address} has nothing new"
+                    )));
+                }
+                txs.append(&mut entries);
             }
             return Ok((
                 History {

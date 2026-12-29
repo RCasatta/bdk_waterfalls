@@ -588,6 +588,26 @@ fn overlapping_pages_are_accepted() {
     assert_eq!(update.unwrap().tx_update.txs.len(), 3);
 }
 
+/// 0 parallel requests must not make a scan skip what it has to look up.
+#[test]
+fn zero_parallel_requests() {
+    let client = Builder::new("http://127.0.0.1:1")
+        .max_retries(0)
+        .build_blocking();
+    let client = BdkWaterfallsClient::new(client, Network::Regtest);
+    let txid: Txid = HASH_A.parse().unwrap();
+    let full = FullScanRequest::builder().spks_for_keychain(0, (0u32..).zip(spks(1)));
+    assert!(client.full_scan(full, 3, 0, false).is_err());
+    for request in [
+        SyncRequest::<()>::builder().txids([txid]),
+        SyncRequest::<()>::builder().outpoints([OutPoint::new(txid, 0)]),
+    ] {
+        assert!(client.sync(request, 0, false).is_err());
+    }
+    let request = SyncRequest::builder().spks(spks(1));
+    assert!(client.sync(request, 0, false).is_err());
+}
+
 /// The server is on another fork when the block in common is looked up.
 #[test]
 fn reorg_before_looking_up_the_agreement() {

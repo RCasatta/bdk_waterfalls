@@ -374,12 +374,45 @@ impl BdkWaterfallsClient {
         let Some(tx) = self.inner.get_tx(&txid)? else {
             return Ok(None);
         };
+        Ok(Some(self.cache_tx(txid, tx)?))
+    }
+
+    /// Add to the cache the transaction the server returned for `txid`, after checking it's that one.
+    fn cache_tx(&self, txid: Txid, tx: Transaction) -> Result<Arc<Transaction>, Error> {
         if tx.compute_txid() != txid {
             return Err(Error::InvalidResponse(format!("wrong transaction {txid}")));
         }
         let tx = Arc::new(tx);
         self.tx_cache.lock().unwrap().insert(txid, tx.clone());
-        Ok(Some(tx))
+        Ok(tx)
+    }
+
+    /// Get a transaction, from the cache if it's there, and its status, `None` if it's neither in
+    /// the chain nor in the mempool.
+    ///
+    /// It takes one request if the transaction is in the cache, for the status only, or if the
+    /// server returns the status with the transaction. The server does it from version 0.13, when the
+    /// block is too deep to be reorged out. Otherwise it takes two requests, like
+    /// [`fetch_tx`](Self::fetch_tx) and [`get_tx_status`](Self::get_tx_status).
+    pub fn get_tx_and_status(
+        &self,
+        txid: Txid,
+    ) -> Result<Option<(Arc<Transaction>, TxStatus)>, Error> {
+        let cached = self.tx_cache.lock().unwrap().get(&txid).cloned();
+        let tx = match cached {
+            Some(tx) => tx,
+            None => {
+                let Some((tx, status)) = self.inner.get_tx_and_status(&txid)? else {
+                    return Ok(None);
+                };
+                let tx = self.cache_tx(txid, tx)?;
+                if let Some(status) = status {
+                    return Ok(Some((tx, status)));
+                }
+                tx
+            }
+        };
+        Ok(self.get_tx_status(txid)?.map(|status| (tx, status)))
     }
 
     /// Get whether a transaction is confirmed and where, `None` if it's neither in the chain nor in

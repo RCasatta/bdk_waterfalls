@@ -40,6 +40,7 @@ It depends on `bdk_core` only, and it's tested with `bdk_wallet` 3.2 and 4.0.0-a
 - `Error::ChainChanged` means the chain changed during the scan, usually for a reorg: build a new
   request and try again.
 - The server must be `waterfalls` 0.12 or later, the first with the status of a transaction.
+  From 0.13 `BdkWaterfallsClient::get_tx_and_status` takes a single request for old transactions.
 - The server is trusted: the updates are not checked against proofs that the transactions are in the
   blocks it says. To verify one, get its proof with `client.inner.get_merkle_proof`.
 - Responses can be cached for a few seconds (5 by default), so a sync right after a broadcast may not

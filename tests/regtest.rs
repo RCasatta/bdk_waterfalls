@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use bdk_wallet::bitcoin::{Amount, Network, OutPoint, Txid};
 use bdk_wallet::chain::{spk_client::SyncRequest, ChainPosition};
 use bdk_wallet::{KeychainKind, Wallet};
-use bdk_waterfalls::Error;
+use bdk_waterfalls::{BdkWaterfallsClient, Error};
 use bitcoind::bitcoincore_rpc::RpcApi;
 use common::Env;
 use waterfalls::be;
@@ -235,6 +235,7 @@ fn txids_and_outpoints() {
         .unwrap();
     assert!(env.client.fetch_tx(unknown).unwrap().is_none());
     assert!(env.client.get_tx_status(unknown).unwrap().is_none());
+    assert!(env.client.get_tx_and_status(unknown).unwrap().is_none());
 
     let be::Address::Bitcoin(address) = env.env.get_new_address(None) else {
         unreachable!()
@@ -249,6 +250,12 @@ fn txids_and_outpoints() {
     env.mine(1);
     let status = env.client.get_tx_status(txid).unwrap().unwrap();
     assert!(status.confirmed && status.block_time.is_some());
+    // the transaction is in the cache of the first client only
+    let other = BdkWaterfallsClient::new(env.client.inner.clone(), Network::Regtest);
+    for client in [&env.client, &other] {
+        let result = client.get_tx_and_status(txid).unwrap();
+        assert_eq!(result, Some((tx.clone(), status.clone())));
+    }
 
     // the inputs of the transaction are outputs it spends
     let tx = env.client.fetch_tx(txid).unwrap().unwrap();

@@ -21,6 +21,16 @@ const HASH_B: &str = "0000000000000000000000000000000000000000000000000000000000
 fn serve<B: AsRef<[u8]>>(
     respond: impl Fn(&str, usize) -> (u16, B) + Send + 'static,
 ) -> (BdkWaterfallsClient, Arc<AtomicUsize>) {
+    serve_with_headers(move |path, n| {
+        let (status, body) = respond(path, n);
+        (status, "", body)
+    })
+}
+
+/// Like [`serve`], with also some headers, each ending with a new line, between status and body.
+fn serve_with_headers<B: AsRef<[u8]>>(
+    respond: impl Fn(&str, usize) -> (u16, &'static str, B) + Send + 'static,
+) -> (BdkWaterfallsClient, Arc<AtomicUsize>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let count = Arc::new(AtomicUsize::new(0));
@@ -44,11 +54,11 @@ fn serve<B: AsRef<[u8]>>(
             }
             reader.read_exact(&mut vec![0; length]).unwrap();
             let path = request.split(' ').nth(1).unwrap();
-            let (status, body) = respond(path, requests.fetch_add(1, Ordering::SeqCst));
+            let (status, headers, body) = respond(path, requests.fetch_add(1, Ordering::SeqCst));
             let body = body.as_ref();
             write!(
                 stream,
-                "HTTP/1.1 {status} x\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                "HTTP/1.1 {status} x\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n",
                 body.len()
             )
             .unwrap();
@@ -171,6 +181,81 @@ fn tx(spent: OutPoint, outputs: &[ScriptBuf]) -> Transaction {
                 script_pubkey: spk.clone(),
             })
             .collect(),
+    }
+}
+
+/// The headers with the block of a transaction, the one at height 102 with hash [`HASH_A`].
+const BLOCK_HEADERS: &str = "X-Block-Height: 102\r\nX-Block-Hash: 00000000000000000000000000000000000000000000000000000000000000aa\r\nX-Block-Time: 7\r\n";
+
+/// A server returning `tx` with `headers`, and `status` as its status.
+fn serve_tx(
+    tx: &Transaction,
+    headers: &'static str,
+    status: (u16, &'static str),
+) -> (BdkWaterfallsClient, Arc<AtomicUsize>) {
+    let raw = serialize(tx);
+    serve_with_headers(move |path, _| match path.ends_with("/raw") {
+        true => (200, headers, raw.clone()),
+        false => (status.0, "", status.1.into()),
+    })
+}
+
+#[test]
+fn tx_and_status_in_a_request() {
+    let tx = tx(OutPoint::null(), &spks(1));
+    let txid = tx.compute_txid();
+    let (client, count) = serve_tx(&tx, BLOCK_HEADERS, (200, r#"{"confirmed":false}"#));
+    let (got, status) = client.get_tx_and_status(txid).unwrap().unwrap();
+    assert_eq!(*got, tx);
+    assert!(status.confirmed);
+    assert_eq!(status.block_height, Some(102));
+    assert_eq!(status.block_hash, Some(HASH_A.parse().unwrap()));
+    assert_eq!(status.block_time, Some(7));
+    assert_eq!(count.load(Ordering::SeqCst), 1);
+
+    // the transaction is now in the cache, its status is asked again
+    assert_eq!(*client.fetch_tx(txid).unwrap().unwrap(), tx);
+    assert_eq!(count.load(Ordering::SeqCst), 1);
+    let (got, status) = client.get_tx_and_status(txid).unwrap().unwrap();
+    assert_eq!(*got, tx);
+    assert!(!status.confirmed);
+    assert_eq!(count.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn tx_and_status_without_the_block() {
+    let tx = tx(OutPoint::null(), &spks(1));
+    let txid = tx.compute_txid();
+    let (client, count) = serve_tx(&tx, "", (200, r#"{"confirmed":false}"#));
+    let (got, status) = client.get_tx_and_status(txid).unwrap().unwrap();
+    assert_eq!(*got, tx);
+    assert!(!status.confirmed);
+    assert_eq!(count.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn tx_and_status_of_unknown_tx() {
+    let tx = tx(OutPoint::null(), &spks(1));
+    let txid = tx.compute_txid();
+    let (client, count) = serve(|_, _| (404, "CannotFindTx"));
+    assert!(client.get_tx_and_status(txid).unwrap().is_none());
+    assert_eq!(count.load(Ordering::SeqCst), 1);
+
+    // in the cache, but no longer in the mempool
+    client.populate_tx_cache([tx]);
+    assert!(client.get_tx_and_status(txid).unwrap().is_none());
+    assert_eq!(count.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn tx_and_status_of_wrong_tx() {
+    let tx = tx(OutPoint::null(), &spks(1));
+    let (client, _) = serve_tx(&tx, BLOCK_HEADERS, (404, "CannotFindTx"));
+    let txid = HASH_A.parse().unwrap();
+    // twice, as the wrong transaction must not end in the cache
+    for _ in 0..2 {
+        let result = client.get_tx_and_status(txid);
+        assert!(matches!(result, Err(Error::InvalidResponse(_))));
     }
 }
 

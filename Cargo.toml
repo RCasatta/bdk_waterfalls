@@ -14,7 +14,7 @@ rust-version = "1.88.0"
 [dependencies]
 # bdk_core is the only BDK dependency, so that the crate works with every bdk_wallet built on it
 bdk_core = { version = "0.6.4", features = ["std"] }
-waterfalls-client = { version = "0.3.1", default-features = false, features = ["blocking"] }
+waterfalls-client = { version = "0.3.2", default-features = false, features = ["blocking"] }
 
 [dev-dependencies]
 anyhow = "1"

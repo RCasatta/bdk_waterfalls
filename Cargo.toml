@@ -27,7 +27,7 @@ env_logger = "0.11"
 log = "0.4"
 serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread"] }
-waterfalls = { version = "0.12.0", default-features = false, features = ["test_env"] }
+waterfalls = { version = "0.13.0", default-features = false, features = ["test_env"] }
 
 [features]
 default = ["blocking-https-rustls"]
